@@ -1156,7 +1156,7 @@ curl http://localhost:8000/health
 ### Frontend "Failed to fetch" or disconnected backend
 
 ```bash
-curl ${NEXT_PUBLIC_API_URL:-http://localhost:8000}/openapi.json
+curl ${NEXT_PUBLIC_API_URL:-http://localhost:8000}/health
 ```
 
 ### Clerk auth issues

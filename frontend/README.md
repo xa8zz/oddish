@@ -226,7 +226,7 @@ NEXT_PUBLIC_APP_URL=https://local.oddish.app
 Check that the backend is running and reachable at the configured URL:
 
 ```bash
-curl ${NEXT_PUBLIC_API_URL:-http://localhost:8000}/openapi.json
+curl ${NEXT_PUBLIC_API_URL:-http://localhost:8000}/health
 ```
 
 ### Clerk auth issues

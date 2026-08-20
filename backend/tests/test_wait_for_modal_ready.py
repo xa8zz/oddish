@@ -28,14 +28,24 @@ def _load():
 
 @pytest.fixture
 def slow_server():
-    """Serves 200 on /openapi.json, but only after a boot delay."""
+    """Serves 200 on /health, but only after a boot delay.
+
+    Any other path 404s so the test also pins the probe to /health — the
+    always-on readiness route that stays registered when the OpenAPI surface
+    is disabled via ODDISH_ENABLE_API_DOCS.
+    """
 
     class Handler(http.server.BaseHTTPRequestHandler):
         boot_delay_s = 1.0
 
         def do_GET(self):
             time.sleep(self.boot_delay_s)
-            body = b'{"openapi":"3.1.0"}'
+            if self.path != "/health":
+                self.send_response(404)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
+            body = b'{"status":"ok"}'
             self.send_response(200)
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()

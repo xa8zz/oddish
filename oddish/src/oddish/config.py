@@ -1233,10 +1233,6 @@ class Settings(BaseSettings):
     live_tail_enabled: bool = True
     live_tail_interval_sec: float = 30.0
 
-    # Serve the public OpenAPI surface (/docs, /redoc, /openapi.json).
-    # Self-hosted deployments can disable it; /health stays up for probes.
-    enable_api_docs: bool = True
-
     harbor_source_repo: str = "abundant-ai/harbor"
     # Ref the probe `harbor src` command fetches (a codeload tarball, which takes
     # a branch, tag, or commit alike). It is HARBOR_DEFAULT_SHA -- the exact
@@ -1336,6 +1332,10 @@ class Settings(BaseSettings):
     # API server
     api_host: str = "0.0.0.0"
     api_port: int = 8000
+
+    # Serve the public OpenAPI surface (/docs, /redoc, /openapi.json).
+    # Self-hosted deployments can disable it; /health stays up for probes.
+    enable_api_docs: bool = True
 
     # Database connection pools (constants — override on Settings class
     # in entry modules for different deployment targets)
