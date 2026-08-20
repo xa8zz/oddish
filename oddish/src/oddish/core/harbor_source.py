@@ -59,7 +59,7 @@ HARBOR_VARIANTS: dict[str, HarborVariant] = {
     GKE_VARIANT_ID: HarborVariant(
         variant_id=GKE_VARIANT_ID,
         source="https://github.com/abundant-ai/harbor-gke",
-        sha="196c2e47157738e9f4390dda90fe76b6247b2ff2",
+        sha="8f23493c5891c94bec6e8446124f6c7a678d65b9",
         extras=("gke",),
     ),
 }

@@ -25,7 +25,7 @@ from oddish.core.harbor_source import (
 from oddish.schemas import HarborConfig
 
 GKE_HARBOR_SOURCE = "https://github.com/abundant-ai/harbor-gke"
-GKE_HARBOR_SHA = "196c2e47157738e9f4390dda90fe76b6247b2ff2"
+GKE_HARBOR_SHA = "8f23493c5891c94bec6e8446124f6c7a678d65b9"
 
 
 def test_gke_variant_registered_with_expected_pin():
