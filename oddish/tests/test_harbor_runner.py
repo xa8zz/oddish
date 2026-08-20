@@ -787,10 +787,8 @@ def test_restricted_cursor_gets_transport_hosts_and_web_hardening(tmp_path):
         model_name="cursor/composer",
         **agent_config.kwargs,
     )
-    assert agent.build_cli_flags() == (
-        "--exclude-tools web_search_tool_call "
-        "--exclude-tools web_fetch_tool_call"
-    )
+    assert agent.build_cli_flags() == ""
+    assert agent._oddish_disable_web_tools is True
 
 
 @pytest.mark.parametrize("shape", ["public-compose", "restricted-kube"])
@@ -1933,7 +1931,11 @@ def test_run_harbor_trial_async_skips_temp_root_preflight_without_task_patch(
     monkeypatch.setattr(
         harbor_runner, "validate_task_timeout_config", lambda path: None
     )
-    monkeypatch.setattr(harbor_runner, "_build_agent_config", lambda **kwargs: object())
+    monkeypatch.setattr(
+        harbor_runner,
+        "_build_agent_config",
+        lambda **kwargs: SimpleNamespace(kwargs={}),
+    )
     monkeypatch.setattr(harbor_runner, "TaskConfig", lambda path: path)
     monkeypatch.setattr(harbor_runner, "JobConfig", lambda **kwargs: kwargs)
     monkeypatch.setattr(harbor_runner, "Job", _FakeJob)
