@@ -1575,6 +1575,157 @@ async def test_a_settled_qa_trial_summarizes_its_own_run(monkeypatch):
         assert task.status == TaskStatus.COMPLETED
 
 
+def test_the_summarize_brief_names_its_output_and_target():
+    from oddish.workers.analysis_trials import build_summarize_brief
+
+    brief = build_summarize_brief(task_name="apache-kafka", target_trial_id="t-42")
+    assert "/logs/summary_result.json" in brief
+    assert '"target_trial_id": "t-42"' in brief
+    # The shared taxonomy is embedded, not referenced: the sandbox has no
+    # other source for what a label means.
+    assert "reading_files" in brief and "debugging" in brief
+    assert "Do not solve the task" in brief
+
+
+def test_the_validator_enforces_the_summarize_contract():
+    from oddish.worker.analysis_result_check import check_analysis_result
+
+    expected = {"kind": "summarize", "target_trial_id": "t-42"}
+    good = {
+        "target_trial_id": "t-42",
+        "trajectory_summary": _good_qa_entry("t-42")["trajectory_summary"],
+    }
+    assert check_analysis_result(good, expected) == []
+    # A summary attributed to the wrong trial must fail: importing it would
+    # overwrite an unrelated trial's telemetry.
+    wrong_target = {**good, "target_trial_id": "t-9"}
+    assert any(
+        "target_trial_id" in v for v in check_analysis_result(wrong_target, expected)
+    )
+    no_summary = {"target_trial_id": "t-42", "trajectory_summary": {}}
+    assert check_analysis_result(no_summary, expected)
+
+
+@pytest.mark.asyncio
+async def test_a_summarize_trial_writes_the_targets_summary(monkeypatch):
+    """Needs a database. maybe_create_summarize_trial enforces its guards
+    (no summarize-of-summarize, no target without a trajectory, one live run
+    per target), and settlement imports the artifact onto the target."""
+    if not URL:
+        pytest.skip("ODDISH_DATABASE_URL not set")
+    from oddish.db import TaskStatus, TrialStatus, get_session, init_db
+    from oddish.db.models import ExperimentModel, TaskModel
+    from oddish.workers import analysis_trials
+    from oddish.workers.analysis_trials import (
+        find_live_summarize_trial,
+        handle_analysis_trial_settled,
+        maybe_create_summarize_trial,
+    )
+    from sqlalchemy import text
+
+    await init_db()
+    run = uuid.uuid4().hex[:8]
+    task_id = f"qa-sumkind-{run}"
+    target_id = f"{task_id}-target-{uuid.uuid4().hex}"
+    bare_id = f"{task_id}-bare"
+    async with get_session() as session:
+        experiment = ExperimentModel(name=f"exp-{run}")
+        session.add(experiment)
+        session.add(
+            TaskModel(
+                id=task_id,
+                name=task_id,
+                user="u",
+                task_path="p",
+                status=TaskStatus.COMPLETED,
+            )
+        )
+        await session.flush()
+        # Analysis-trial creation resolves its shadow experiment through the
+        # task's live experiment membership.
+        await session.execute(
+            text(
+                "INSERT INTO task_experiments (task_id, experiment_id, created_at) "
+                "VALUES (:t, :e, NOW())"
+            ),
+            {"t": task_id, "e": experiment.id},
+        )
+        for trial_id, has_trajectory in ((target_id, True), (bare_id, False)):
+            session.add(
+                TrialModel(
+                    id=trial_id,
+                    name=trial_id,
+                    task_id=task_id,
+                    experiment_id=experiment.id,
+                    agent="claude-code",
+                    provider="local",
+                    queue_key="q",
+                    status=TrialStatus.SUCCESS,
+                    has_trajectory=has_trajectory,
+                    attempts=1,
+                    max_attempts=3,
+                )
+            )
+        await session.commit()
+
+    async with get_session() as session:
+        bare = await session.get(TrialModel, bare_id)
+        assert await maybe_create_summarize_trial(session, target=bare) is None, (
+            "a target with no trajectory must not spend a sandbox run"
+        )
+        target = await session.get(TrialModel, target_id)
+        summarize = await maybe_create_summarize_trial(session, target=target)
+        assert summarize is not None
+        assert summarize.kind == "summarize"
+        payload = summarize.harbor_config["analysis_payload"]
+        assert payload["target_trial_id"] == target_id
+        # One live run per target: a second request adopts, never duplicates.
+        assert await maybe_create_summarize_trial(session, target=target) is None
+        assert (
+            await find_live_summarize_trial(session, target_id)
+        ).id == summarize.id
+        # The regress guard: the summarize trial itself is never a target.
+        assert (
+            await maybe_create_summarize_trial(session, target=summarize) is None
+        )
+        summarize_id = summarize.id
+        await session.commit()
+
+    async with get_session() as session:
+        row = await session.get(TrialModel, summarize_id)
+        row.status = TrialStatus.SUCCESS
+        await session.commit()
+
+    artifact = {
+        "target_trial_id": target_id,
+        "trajectory_summary": _good_qa_entry(target_id)["trajectory_summary"],
+    }
+
+    async def read_artifact(trial, filename):
+        assert filename == "summary_result.json"
+        return artifact
+
+    async def no_trajectory(row):
+        return None
+
+    monkeypatch.setattr(analysis_trials, "read_analysis_artifact", read_artifact)
+    monkeypatch.setattr("oddish.core.trial_io.read_trial_trajectory", no_trajectory)
+
+    await handle_analysis_trial_settled(summarize_id)
+
+    async with get_session() as session:
+        target = await session.get(TrialModel, target_id)
+        stored = target.trajectory_summary
+        assert stored is not None
+        assert stored["_graded_by"] == summarize_id
+        assert stored["components"][0]["trajectory_component"] == "implementing"
+        # The target's analysis columns are untouched: summarize imports
+        # telemetry only.
+        assert target.analysis is None
+        # Settled, so a fresh refresh may create a new run.
+        assert await find_live_summarize_trial(session, target_id) is None
+
+
 def test_the_importer_stamps_derived_facts_onto_the_summary():
     """tool_count / duration / subagent dispatches / provenance are counted
     from the trajectory by the importer, never taken from the model (#1275),

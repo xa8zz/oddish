@@ -192,8 +192,12 @@ def build_analysis_activity_summary(
             f"This QA trial audited {trial_count} agent "
             f"trial{'s' if trial_count != 1 else ''} of {task}."
         )
+    elif kind == "audit":
+        opening = f"This audit trial reviewed the source of {task}."
     else:
-        opening = f"This {kind} trial reviewed the source of {task}."
+        # "summarize" today; any future kind gets a truthful generic line
+        # rather than a wrong specific one.
+        opening = f"This {kind} trial analyzed one trial of {task}."
     summary_text = (
         f"{opening} It fetched data with the oddish-query CLI and wrote "
         f"{artifact_name}. The run finished {status.upper()}."
