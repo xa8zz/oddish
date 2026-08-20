@@ -28,7 +28,7 @@ def wait_for_ready(
     request_timeout_s=REQUEST_TIMEOUT_S,
     poll_interval_s=POLL_INTERVAL_S,
 ):
-    readiness_url = f"{base_url.rstrip('/')}/openapi.json"
+    readiness_url = f"{base_url.rstrip('/')}/health"
     deadline = time.monotonic() + timeout_s
     last_error = "no readiness response yet"
 

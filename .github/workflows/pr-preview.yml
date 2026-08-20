@@ -404,7 +404,7 @@ jobs:
           done
 
           if [ "$backend_required" = "true" ]; then
-            readiness_url="${BACKEND_API_URL%/}/openapi.json"
+            readiness_url="${BACKEND_API_URL%/}/health"
             # --max-time must outlast a backend cold start (~30s+); a shorter
             # one abandons every attempt mid-boot so no retry count can pass.
             for attempt in $(seq 1 12); do

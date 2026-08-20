@@ -213,10 +213,9 @@ def create_app() -> FastAPI:
     """
     # Self-hosted deployments can hide the public OpenAPI surface (/docs,
     # /redoc, /openapi.json) — schema only, but it enumerates every route for
-    # unauthenticated visitors. Defaults to enabled to preserve behavior.
-    docs_enabled = os.environ.get(
-        "ODDISH_ENABLE_API_DOCS", "true"
-    ).strip().lower() not in {"0", "false", "no"}
+    # unauthenticated visitors. Defaults to enabled to preserve hosted
+    # behavior; readiness probes use /health, which is always registered.
+    docs_enabled = settings.enable_api_docs
     api = FastAPI(
         title="Oddish Cloud",
         version="0.3.0",
@@ -225,6 +224,11 @@ def create_app() -> FastAPI:
         redoc_url="/redoc" if docs_enabled else None,
         openapi_url="/openapi.json" if docs_enabled else None,
     )
+
+    @api.get("/health", include_in_schema=False)
+    async def health() -> dict[str, str]:
+        """Unauthenticated readiness probe; independent of the OpenAPI routes."""
+        return {"status": "ok"}
 
     instrument_fastapi(api)
 
