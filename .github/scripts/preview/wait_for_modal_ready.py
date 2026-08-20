@@ -1,6 +1,7 @@
-"""Poll the freshly deployed Modal preview API's /openapi.json until
+"""Poll the freshly deployed Modal preview API's /health until
 it serves a 200 with a non-empty body, so the workflow asserts the
-deploy actually came up before marking the job green.
+deploy actually came up before marking the job green. /health stays
+registered even when ODDISH_ENABLE_API_DOCS disables /openapi.json.
 
     python wait_for_modal_ready.py <base_url>
 
