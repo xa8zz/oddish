@@ -211,10 +211,19 @@ def create_app() -> FastAPI:
     it again here would be a no-op (it's idempotent) but we leave
     it out for clarity.
     """
+    # Self-hosted deployments can hide the public OpenAPI surface (/docs,
+    # /redoc, /openapi.json) — schema only, but it enumerates every route for
+    # unauthenticated visitors. Defaults to enabled to preserve behavior.
+    docs_enabled = os.environ.get(
+        "ODDISH_ENABLE_API_DOCS", "true"
+    ).strip().lower() not in {"0", "false", "no"}
     api = FastAPI(
         title="Oddish Cloud",
         version="0.3.0",
         lifespan=lifespan,
+        docs_url="/docs" if docs_enabled else None,
+        redoc_url="/redoc" if docs_enabled else None,
+        openapi_url="/openapi.json" if docs_enabled else None,
     )
 
     instrument_fastapi(api)
