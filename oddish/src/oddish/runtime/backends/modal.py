@@ -9,8 +9,10 @@ import logging
 import os
 import re
 import sys
+import threading
+from collections.abc import Iterator
 from pathlib import Path
-from typing import Any, Iterator, TextIO, cast
+from typing import Any, TextIO, cast
 
 from oddish.runtime.ports import Capabilities, ExecutionBackend, GpuSupport
 
@@ -18,6 +20,11 @@ logger = logging.getLogger(__name__)
 
 
 _ANSI_ESCAPE_RE = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
+
+# Process-wide reference count for ``enable_sdk_output`` (see its docstring).
+_SDK_OUTPUT_LOCK = threading.Lock()
+_SDK_OUTPUT_REFS = 0
+_SDK_OUTPUT_EXIT: contextlib.ExitStack | None = None
 
 
 class _TeeTextIO:
@@ -110,9 +117,12 @@ class ModalBackend:
 
         The SDK's output manager is disabled by default, so without this a
         Modal-environment trial run from a non-Modal worker is silent. This is
-        the redirect-free half of ``capture_diagnostics``: safe in a process
-        that runs several jobs concurrently, at the cost of no per-trial log
-        file.
+        the redirect-free half of ``capture_diagnostics``, safe in a process
+        that runs several jobs concurrently: ``modal.enable_output()`` swaps a
+        process-global manager, so overlapping contexts are reference-counted
+        here -- the first enters it, the last leaves it -- instead of each
+        context installing and tearing down its own (A-enter, B-enter, A-exit
+        would otherwise leave A's manager installed and go dark for B).
         """
         try:
             import modal
@@ -122,12 +132,25 @@ class ModalBackend:
             )
             yield None
             return
-        with modal.enable_output() as output_manager:
-            if hasattr(output_manager, "enable_image_logs"):
-                output_manager.enable_image_logs()
-            if hasattr(output_manager, "set_timestamps"):
-                output_manager.set_timestamps(True)
+        with _SDK_OUTPUT_LOCK:
+            global _SDK_OUTPUT_REFS, _SDK_OUTPUT_EXIT
+            if _SDK_OUTPUT_REFS == 0:
+                stack = contextlib.ExitStack()
+                output_manager = stack.enter_context(modal.enable_output())
+                if hasattr(output_manager, "enable_image_logs"):
+                    output_manager.enable_image_logs()
+                if hasattr(output_manager, "set_timestamps"):
+                    output_manager.set_timestamps(True)
+                _SDK_OUTPUT_EXIT = stack
+            _SDK_OUTPUT_REFS += 1
+        try:
             yield None
+        finally:
+            with _SDK_OUTPUT_LOCK:
+                _SDK_OUTPUT_REFS -= 1
+                if _SDK_OUTPUT_REFS == 0 and _SDK_OUTPUT_EXIT is not None:
+                    exit_stack, _SDK_OUTPUT_EXIT = _SDK_OUTPUT_EXIT, None
+                    exit_stack.close()
 
     @contextlib.contextmanager
     def capture_diagnostics(self, job_dir: Path) -> Iterator[Path | None]:

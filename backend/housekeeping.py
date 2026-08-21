@@ -6,8 +6,8 @@ deployment.
 Parity with the Modal schedule, phase by phase:
 
 * reconcile (every ``CLEANUP_INTERVAL``, hard ``CLEANUP_TIMEOUT``): stale
-  queue slots, orphaned queue state, experiment-owner backfill, GitHub-id
-  backfill, the advisory concurrency controller (only when
+  queue slots, orphaned queue state, stale Daytona sandboxes, experiment-owner
+  backfill, GitHub-id backfill, the advisory concurrency controller (only when
   ``ODDISH_DYNAMIC_MODEL_CONCURRENCY`` opts in, as on Modal), and the
   reconciler heartbeat the admin dashboard reads.
 * trial facets (every ``FACETS_INTERVAL``, hard ``FACETS_TIMEOUT``).
@@ -86,6 +86,18 @@ async def reconcile_once() -> dict[str, object]:
     orphaned = await _phase("orphaned_state", cleanup_orphaned_queue_state(), errors)
     if orphaned:
         counts.update({k: v for k, v in orphaned.items() if v})
+
+    # Managed Daytona sandboxes left by terminal or stale runs; same bounded,
+    # best-effort phase as the Modal reconciler (450s inside the 600s sweep).
+    # A deployment without Daytona credentials fails the phase harmlessly.
+    async def _daytona() -> int:
+        from oddish.runtime.backends.daytona import reap_stale_daytona_sandboxes
+
+        return await asyncio.wait_for(reap_stale_daytona_sandboxes(), 450)
+
+    deleted = await _phase("daytona_terminal_cleanup", _daytona(), errors)
+    if deleted:
+        counts["daytona_terminal_deleted"] = deleted
 
     owners = await _phase("experiment_owners", backfill_experiment_owners(), errors)
     if owners:

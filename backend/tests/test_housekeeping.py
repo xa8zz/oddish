@@ -64,6 +64,10 @@ async def test_reconcile_gates_advisory_controller_like_modal(monkeypatch):
     async def status(component, payload):
         ran.append(f"status:{component}:{payload['ok']}")
 
+    async def daytona(**_):
+        ran.append("daytona")
+        return 0
+
     import backfill_github_id as gid_mod
     import dashboard_owner_backfill as owners_mod
     from oddish.workers.queue import (
@@ -79,10 +83,14 @@ async def test_reconcile_gates_advisory_controller_like_modal(monkeypatch):
     monkeypatch.setattr(gid_mod, "backfill_github_id", gid)
     monkeypatch.setattr(concurrency_controller, "recompute_advisory_limits", advisory)
     monkeypatch.setattr(runtime_status, "record_queue_runtime_status", status)
+    from oddish.runtime.backends import daytona as daytona_mod
+
+    monkeypatch.setattr(daytona_mod, "reap_stale_daytona_sandboxes", daytona)
 
     monkeypatch.setattr(housekeeping.settings, "dynamic_model_concurrency", False)
     payload = await housekeeping.reconcile_once()
     assert payload["ok"] is True
+    assert "daytona" in ran
     assert "advisory" not in ran
     assert ran[-1] == "status:reconciler:True"
 

@@ -53,6 +53,7 @@ async def run_worker(*, post_success_hooks: PostSuccessHooks | None = None) -> N
                 assigned_queue_key,
                 harbor_variant_id=os.environ.get(ASSIGNED_HARBOR_VARIANT_ENV),
                 execution_lane=os.environ.get(ASSIGNED_EXECUTION_LANE_ENV, "default"),
+                post_success_hooks=post_success_hooks,
             )
         else:
             await run_polling_worker(post_success_hooks=post_success_hooks)

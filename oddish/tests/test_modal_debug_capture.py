@@ -92,3 +92,29 @@ def test_capture_installs_inside_modal_container(tmp_path, monkeypatch):
 
     text = (tmp_path / "modal-output.log").read_text(encoding="utf-8")
     assert "captured line" in text
+
+
+def test_overlapping_off_modal_contexts_share_one_output_manager(tmp_path, monkeypatch):
+    """A-enter, B-enter, A-exit, B-exit must enable the SDK output once and
+    tear it down only when the last context leaves."""
+    modal = pytest.importorskip("modal")
+    monkeypatch.delenv("MODAL_IS_REMOTE", raising=False)
+    events: list[str] = []
+
+    @contextlib.contextmanager
+    def fake_enable_output():
+        events.append("enter")
+        yield _FakeOutputManager([])
+        events.append("exit")
+
+    monkeypatch.setattr(modal, "enable_output", fake_enable_output)
+
+    a = _capture_modal_output(tmp_path / "a", EnvironmentType.MODAL)
+    b = _capture_modal_output(tmp_path / "b", EnvironmentType.MODAL)
+    a.__enter__()
+    b.__enter__()
+    assert events == ["enter"]
+    a.__exit__(None, None, None)
+    assert events == ["enter"]  # B still active: manager stays installed
+    b.__exit__(None, None, None)
+    assert events == ["enter", "exit"]

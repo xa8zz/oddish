@@ -81,6 +81,7 @@ async def run_assigned_queue_worker(
     lease_seconds: int = DEFAULT_SLOT_LEASE_SECONDS,
     harbor_variant_id: str | None = None,
     execution_lane: str = "default",
+    post_success_hooks: PostSuccessHooks | None = None,
 ) -> int:
     """Drain one ``queue_key`` on a single concurrency slot, then exit.
 
@@ -134,6 +135,7 @@ async def run_assigned_queue_worker(
                 worker_id=worker_id,
                 queue_slot=slot,
                 budget_seconds=budget_seconds,
+                post_success_hooks=post_success_hooks,
                 harbor_variant_id=harbor_variant_id,
                 execution_lane=execution_lane,
                 capacity_provider="ec2" if capacity_slot is not None else None,
