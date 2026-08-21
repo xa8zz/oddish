@@ -24,8 +24,9 @@ COPY backend/pyproject.toml backend/uv.lock ./
 RUN sed -i 's|path = "../oddish"|path = "/oddish"|' pyproject.toml
 RUN uv sync --frozen --no-dev
 
-# Pin must match HARBOR_VARIANTS["gke"] in oddish/core/harbor_source.py.
-ARG HARBOR_GKE_SHA=196c2e47157738e9f4390dda90fe76b6247b2ff2
+# Pin must match HARBOR_VARIANTS["gke"] in oddish/core/harbor_source.py
+# (temporary fork pin; see the note there).
+ARG HARBOR_GKE_SHA=7a2c0cc3bd9f09b14e02aa2496970642aadbebd9
 # ``--no-config`` is load-bearing: backend/pyproject.toml carries
 # ``[tool.uv] override-dependencies = ["harbor==0.16.1"]`` (the lean default
 # Harbor pin), and ``uv pip`` applies it from the cwd -- which silently pins
@@ -34,7 +35,7 @@ ARG HARBOR_GKE_SHA=196c2e47157738e9f4390dda90fe76b6247b2ff2
 # harbor-gke fork. The import check names ``gke_auth``, which only exists in
 # the fork, so a silent miss fails the build rather than the first trial.
 RUN uv pip install --no-config --python /app/.venv/bin/python --reinstall-package harbor \
-    "harbor[gke] @ git+https://github.com/abundant-ai/harbor-gke@${HARBOR_GKE_SHA}" \
+    "harbor[gke] @ git+https://github.com/xa8zz/harbor-gke@${HARBOR_GKE_SHA}" \
     && /app/.venv/bin/python -c "import kubernetes, google.cloud.container, google.cloud.devtools.cloudbuild, harbor.environments.gke_auth"
 
 COPY backend/ .

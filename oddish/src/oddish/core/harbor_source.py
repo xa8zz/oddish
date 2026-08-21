@@ -58,8 +58,12 @@ GKE_VARIANT_ID = "gke"
 HARBOR_VARIANTS: dict[str, HarborVariant] = {
     GKE_VARIANT_ID: HarborVariant(
         variant_id=GKE_VARIANT_ID,
-        source="https://github.com/abundant-ai/harbor-gke",
-        sha="196c2e47157738e9f4390dda90fe76b6247b2ff2",
+        # TEMPORARY fork pin: carries the per-environment ApiClient + locked
+        # stream() handshake fix (concurrent GKE trials in one worker process
+        # corrupted the shared client's request method). Return to
+        # abundant-ai/harbor-gke once the fix lands upstream.
+        source="https://github.com/xa8zz/harbor-gke",
+        sha="7a2c0cc3bd9f09b14e02aa2496970642aadbebd9",
         extras=("gke",),
     ),
 }

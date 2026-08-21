@@ -1254,7 +1254,10 @@ class Settings(BaseSettings):
     harbor_allowed_sources: str = (
         "https://github.com/abundant-ai/*,"
         "https://github.com/rishidesai/*,"
-        "https://github.com/dot-agi/*"
+        "https://github.com/dot-agi/*,"
+        # Temporary: home of the blessed gke variant's fork pin (see
+        # HARBOR_VARIANTS in oddish.core.harbor_source).
+        "https://github.com/xa8zz/*"
     )
 
     # Daytona sandbox auto-cleanup safety net (minutes). A sandbox idle

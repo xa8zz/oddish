@@ -58,7 +58,7 @@ def test_gke_backend_declares_registered_harbor_variant() -> None:
     assert GkeBackend.harbor_variant_id in HARBOR_VARIANTS
     assert (
         HARBOR_VARIANTS[GkeBackend.harbor_variant_id].source
-        == "https://github.com/abundant-ai/harbor-gke"
+        == "https://github.com/xa8zz/harbor-gke"
     )
 
 
