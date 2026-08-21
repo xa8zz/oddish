@@ -32,13 +32,18 @@ class _TeeTextIO:
         cleaned = (
             _ANSI_ESCAPE_RE.sub("", data).replace("\r\n", "\n").replace("\r", "\n")
         )
-        if cleaned:
+        # The secondary is a per-trial log file that closes with its capture
+        # context. If this tee outlives that context (a concurrent job's
+        # redirect_stdout exit can restore sys.stdout to it), terminal output
+        # must still reach the primary instead of raising on a closed file.
+        if cleaned and not getattr(self._secondary, "closed", False):
             self._secondary.write(cleaned)
         return len(data)
 
     def flush(self) -> None:
         self._primary.flush()
-        self._secondary.flush()
+        if not getattr(self._secondary, "closed", False):
+            self._secondary.flush()
 
     def isatty(self) -> bool:
         isatty = getattr(self._primary, "isatty", None)

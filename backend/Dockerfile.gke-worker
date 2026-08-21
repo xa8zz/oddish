@@ -1,0 +1,38 @@
+# Off-Modal queue worker that runs trials on GKE.
+#
+# Same layout as backend/Dockerfile, plus the blessed harbor-gke variant
+# (see oddish/core/harbor_source.py HARBOR_VARIANTS["gke"]) installed over
+# the synced venv — the lean default Harbor omits the k8s + google-cloud
+# stack, and only GKE trials need it. harbor-gke's SDK-native ADC path needs
+# neither the gcloud CLI nor a kubeconfig; GOOGLE_APPLICATION_CREDENTIALS
+# points at the service-account JSON written from
+# GOOGLE_APPLICATION_CREDENTIALS_JSON at container start.
+#
+# Build context is the repo root (COPY oddish/ and backend/), matching
+# deploy/docker/docker-compose.yml.
+FROM python:3.13-slim-bookworm
+
+RUN apt-get update && apt-get install -y --no-install-recommends git openssh-client \
+    && rm -rf /var/lib/apt/lists/*
+
+RUN pip install --no-cache-dir uv
+
+WORKDIR /app
+
+COPY oddish/ /oddish/
+COPY backend/pyproject.toml backend/uv.lock ./
+RUN sed -i 's|path = "../oddish"|path = "/oddish"|' pyproject.toml
+RUN uv sync --frozen --no-dev
+
+# Pin must match HARBOR_VARIANTS["gke"] in oddish/core/harbor_source.py.
+ARG HARBOR_GKE_SHA=196c2e47157738e9f4390dda90fe76b6247b2ff2
+RUN uv pip install --python /app/.venv/bin/python \
+    "harbor[gke] @ git+https://github.com/abundant-ai/harbor-gke@${HARBOR_GKE_SHA}"
+
+COPY backend/ .
+
+ENV PYTHONPATH=/app
+ENV UV_LINK_MODE=copy
+
+# Materialise the SA JSON for ADC, then long-poll the worker_jobs queue.
+CMD ["sh", "-c", "if [ -n \"$GOOGLE_APPLICATION_CREDENTIALS_JSON\" ]; then umask 077; printf '%s' \"$GOOGLE_APPLICATION_CREDENTIALS_JSON\" > /app/gcp-sa.json; export GOOGLE_APPLICATION_CREDENTIALS=/app/gcp-sa.json; fi; exec uv run python -m oddish.workers.queue.worker"]

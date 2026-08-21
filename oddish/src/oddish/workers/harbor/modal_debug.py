@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import os
 from pathlib import Path
 from typing import Any
 
@@ -15,8 +16,20 @@ def _capture_modal_output(
 
     Modal-specific capture now lives in ``ModalBackend.capture_diagnostics``;
     this remains the call site used by ``harbor_runner`` and dispatches to it
-    only for the Modal environment (no-op otherwise)."""
+    only for the Modal environment (no-op otherwise).
+
+    The capture redirects the process-wide ``sys.stdout``/``sys.stderr`` to a
+    per-trial log file, which is only sound when the process runs one job at
+    a time. That holds inside a Modal container (``MODAL_IS_REMOTE=1``, the
+    same signal ``modal.is_local()`` keys on) but not in the off-Modal
+    in-process worker pool, where concurrent jobs' redirect exits interleave
+    and the last one restores ``sys.stdout`` to another job's closed tee --
+    after which every ``console.print`` in the worker raises. Off Modal the
+    SDK output still reaches the worker's own stdout; only the per-trial
+    ``modal-output.log`` copy is skipped."""
     if environment != EnvironmentType.MODAL:
+        return contextlib.nullcontext(None)
+    if os.environ.get("MODAL_IS_REMOTE") != "1":
         return contextlib.nullcontext(None)
     from oddish.runtime.backends.modal import ModalBackend
 
