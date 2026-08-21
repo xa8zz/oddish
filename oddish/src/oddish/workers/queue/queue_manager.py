@@ -56,6 +56,7 @@ async def run_polling_worker(
         load_sandbox_capacity_by_lane,
         run_dispatch_loop,
     )
+    from oddish.workers.queue.worker_job_single_job import run_single_worker_job
 
     run_job = (
         partial(run_single_worker_job, post_success_hooks=post_success_hooks)
