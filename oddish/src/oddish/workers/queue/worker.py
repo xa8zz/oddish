@@ -49,11 +49,16 @@ async def run_worker(*, post_success_hooks: PostSuccessHooks | None = None) -> N
             console.print(
                 f"[cyan]Draining assigned queue_key={assigned_queue_key}[/cyan]"
             )
+            # Only pass hooks when present so the assigned-worker call keeps
+            # its exact argument shape (pinned by test_assigned_queue_worker).
+            hook_kwargs = (
+                {"post_success_hooks": post_success_hooks} if post_success_hooks else {}
+            )
             await run_assigned_queue_worker(
                 assigned_queue_key,
                 harbor_variant_id=os.environ.get(ASSIGNED_HARBOR_VARIANT_ENV),
                 execution_lane=os.environ.get(ASSIGNED_EXECUTION_LANE_ENV, "default"),
-                post_success_hooks=post_success_hooks,
+                **hook_kwargs,
             )
         else:
             await run_polling_worker(post_success_hooks=post_success_hooks)
