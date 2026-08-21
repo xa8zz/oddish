@@ -17,6 +17,7 @@ from oddish.workers.queue.slots import acquire_queue_slot, release_queue_slot
 from oddish.workers.queue.worker_job_dispatcher import stamp_dispatch_stage
 from oddish.workers.queue.worker_job_single_job import (
     drain_worker_jobs,
+    PostSuccessHooks,
 )
 
 POLL_INTERVAL_SECONDS = 2.0
@@ -34,24 +35,35 @@ async def run_polling_worker(
     *,
     poll_interval: float = POLL_INTERVAL_SECONDS,
     max_workers: int = DEFAULT_MAX_WORKERS_PER_CYCLE,
+    post_success_hooks: PostSuccessHooks | None = None,
 ) -> None:
     """Run the standalone in-process worker pool via the shared dispatch loop.
 
     This is the self-host / ``python -m oddish.server`` compatibility entrypoint.
     The scheduling brain lives in ``oddish.dispatch.cycle``; this wrapper only
     selects the in-process fan-out backend and preserves the old polling interval
-    as the dispatch loop's fallback wake.
+    as the dispatch loop's fallback wake. ``post_success_hooks`` reach every
+    in-process job the same way the Modal worker passes them to
+    ``run_single_worker_job`` (e.g. GitHub notifications), so a self-hosted
+    pool keeps hosted parity.
     """
     # Lazy imports avoid a cycle during ``oddish.dispatch.cycle`` import:
     # cycle -> slots -> workers package -> queue_manager.
+    from functools import partial
+
     from oddish.dispatch.backends.inprocess import InProcessDispatcher
     from oddish.dispatch.cycle import (
         load_sandbox_capacity_by_lane,
         run_dispatch_loop,
     )
 
+    run_job = (
+        partial(run_single_worker_job, post_success_hooks=post_success_hooks)
+        if post_success_hooks
+        else None
+    )
     await run_dispatch_loop(
-        InProcessDispatcher(worker_id_prefix="oss"),
+        InProcessDispatcher(worker_id_prefix="oss", run_job=run_job),
         max_workers=max_workers,
         concurrency_limits_for=load_effective_model_concurrency_limits,
         on_stage=stamp_dispatch_stage,

@@ -104,6 +104,32 @@ class ModalBackend:
         return True
 
     @contextlib.contextmanager
+    def enable_sdk_output(self) -> Iterator[None]:
+        """Stream Modal SDK output (image builds, sandbox logs) to the process
+        stdout without redirecting it anywhere.
+
+        The SDK's output manager is disabled by default, so without this a
+        Modal-environment trial run from a non-Modal worker is silent. This is
+        the redirect-free half of ``capture_diagnostics``: safe in a process
+        that runs several jobs concurrently, at the cost of no per-trial log
+        file.
+        """
+        try:
+            import modal
+        except Exception as exc:
+            logger.warning(
+                "Modal SDK output not enabled: %s: %s", type(exc).__name__, exc
+            )
+            yield None
+            return
+        with modal.enable_output() as output_manager:
+            if hasattr(output_manager, "enable_image_logs"):
+                output_manager.enable_image_logs()
+            if hasattr(output_manager, "set_timestamps"):
+                output_manager.set_timestamps(True)
+            yield None
+
+    @contextlib.contextmanager
     def capture_diagnostics(self, job_dir: Path) -> Iterator[Path | None]:
         """Capture Modal SDK output into a trial-local log file."""
         log_path = job_dir / "modal-output.log"

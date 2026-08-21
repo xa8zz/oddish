@@ -6,19 +6,20 @@ per-trial tee. Two guarantees keep the off-Modal in-process pool alive:
 1. A tee whose log file has closed (its capture context ended, but a
    concurrent job's redirect exit restored ``sys.stdout`` to it) keeps
    forwarding to the primary stream instead of raising.
-2. The capture is only installed inside a Modal container
-   (``MODAL_IS_REMOTE=1``), where one job per process makes the global
-   redirect sound.
+2. The file capture (global redirect) is only installed inside a Modal
+   container (``MODAL_IS_REMOTE=1``), where one job per process makes it
+   sound. Off Modal the SDK output is still enabled on the process stdout,
+   just never redirected.
 """
 
 from __future__ import annotations
 
 import contextlib
 import io
+import sys
 
 import pytest
 from harbor.models.environment_type import EnvironmentType
-
 from oddish.runtime.backends.modal import _TeeTextIO
 from oddish.workers.harbor.modal_debug import _capture_modal_output
 
@@ -38,15 +39,40 @@ def test_tee_keeps_writing_to_primary_after_secondary_closes():
     assert primary.getvalue() == "live\n\x1b[32mafter\x1b[0m\n"
 
 
-def test_capture_is_noop_outside_modal_container(tmp_path, monkeypatch):
+def test_capture_outside_modal_container_streams_sdk_output_without_redirect(
+    tmp_path, monkeypatch
+):
+    """Off Modal: SDK output is enabled on the process stdout, but nothing is
+    redirected and no per-trial log file is written."""
+    modal = pytest.importorskip("modal")
     monkeypatch.delenv("MODAL_IS_REMOTE", raising=False)
+    calls: list[str] = []
 
-    ctx = _capture_modal_output(tmp_path, EnvironmentType.MODAL)
+    @contextlib.contextmanager
+    def fake_enable_output():
+        calls.append("enable_output")
+        yield _FakeOutputManager(calls)
 
-    assert isinstance(ctx, contextlib.nullcontext)
-    with ctx as log_path:
+    monkeypatch.setattr(modal, "enable_output", fake_enable_output)
+    stdout_before = sys.stdout
+
+    with _capture_modal_output(tmp_path, EnvironmentType.MODAL) as log_path:
         assert log_path is None
+        assert sys.stdout is stdout_before  # no redirect_stdout installed
+
+    assert calls == ["enable_output", "enable_image_logs", "set_timestamps"]
     assert not (tmp_path / "modal-output.log").exists()
+
+
+class _FakeOutputManager:
+    def __init__(self, calls: list[str]) -> None:
+        self._calls = calls
+
+    def enable_image_logs(self) -> None:
+        self._calls.append("enable_image_logs")
+
+    def set_timestamps(self, enabled: bool) -> None:
+        self._calls.append("set_timestamps")
 
 
 def test_capture_is_noop_for_non_modal_environments(tmp_path, monkeypatch):

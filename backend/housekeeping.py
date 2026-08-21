@@ -1,14 +1,27 @@
 """Off-Modal housekeeping loop: the scheduled sweeps Modal crons run in
-``worker/functions.py`` (``reconcile_queue_state`` + ``refresh_trial_facets``),
-as one long-running process for a self-hosted deployment.
+``worker/functions.py`` (``reconcile_queue_state``, ``refresh_trial_facets``,
+``reap_idle_gke_cluster``), as one long-running process for a self-hosted
+deployment.
 
-Runs the same core phases against the same Postgres, defensively: a failure
-in one phase is logged and swallowed so the others still run. The dashboard
-precompute is intentionally omitted -- it writes to a ``modal.Dict`` and the
-API already recomputes on demand when that cache is absent.
+Parity with the Modal schedule, phase by phase:
 
-    uv run python -m housekeeping            # loop forever
-    ODDISH_HOUSEKEEPING_ONCE=1 uv run python -m housekeeping   # one sweep
+* reconcile (every ``CLEANUP_INTERVAL``, hard ``CLEANUP_TIMEOUT``): stale
+  queue slots, orphaned queue state, experiment-owner backfill, GitHub-id
+  backfill, the advisory concurrency controller (only when
+  ``ODDISH_DYNAMIC_MODEL_CONCURRENCY`` opts in, as on Modal), and the
+  reconciler heartbeat the admin dashboard reads.
+* trial facets (every ``FACETS_INTERVAL``, hard ``FACETS_TIMEOUT``).
+* idle GKE cluster reaper (hourly, only when a GKE cluster is configured).
+
+Every phase is defensive -- a failure is logged and swallowed so the others
+still run -- and every sweep is wall-clock capped with ``asyncio.wait_for``
+so a hung database or provider call cannot stall all future sweeps (Modal
+gets the same guarantee from per-function timeouts). The dashboard precompute
+is intentionally omitted: it writes to a ``modal.Dict`` and the API already
+recomputes on demand when that cache is absent.
+
+    /app/.venv/bin/python -m housekeeping            # loop forever
+    ODDISH_HOUSEKEEPING_ONCE=1 ... -m housekeeping     # one sweep of each
 """
 
 from __future__ import annotations
@@ -17,28 +30,45 @@ import asyncio
 import logging
 import os
 import time
+from collections.abc import Awaitable, Callable
+from typing import Any
 
+from oddish.config import settings
 from oddish.db import close_pool, get_session
 from oddish.observability import configure_observability
 
 logger = logging.getLogger("oddish.housekeeping")
 
-RECONCILE_INTERVAL_SECONDS = float(os.environ.get("ODDISH_RECONCILE_INTERVAL_SECONDS", "300"))
-FACETS_INTERVAL_SECONDS = float(os.environ.get("ODDISH_FACETS_INTERVAL_SECONDS", "900"))
+
+def _env_float(name: str, default: float) -> float:
+    raw = os.environ.get(name)
+    return float(raw) if raw else default
+
+
+# Defaults mirror the Modal schedule constants in modal_app.py
+# (ODDISH_MODAL_CLEANUP_*, ODDISH_MODAL_TRIAL_FACETS_REFRESH_*), read under
+# their own names so a self-host can tune them without the Modal prefix.
+RECONCILE_INTERVAL_SECONDS = _env_float("ODDISH_RECONCILE_INTERVAL_SECONDS", 240)
+RECONCILE_TIMEOUT_SECONDS = _env_float("ODDISH_RECONCILE_TIMEOUT_SECONDS", 600)
+FACETS_INTERVAL_SECONDS = _env_float("ODDISH_FACETS_INTERVAL_SECONDS", 600)
+FACETS_TIMEOUT_SECONDS = _env_float("ODDISH_FACETS_TIMEOUT_SECONDS", 300)
+GKE_REAPER_INTERVAL_SECONDS = _env_float("ODDISH_GKE_REAPER_INTERVAL_SECONDS", 3600)
+GKE_REAPER_TIMEOUT_SECONDS = _env_float("ODDISH_GKE_REAPER_TIMEOUT_SECONDS", 600)
 RECONCILER_COMPONENT = "reconciler"
 
 
-async def _phase(name: str, coro, errors: list[str]):
+async def _phase(name: str, coro: Awaitable[Any], errors: list[str]) -> Any:
     """Run one sweep phase; record (never raise) its failure."""
     try:
         return await coro
-    except Exception as exc:  # noqa: BLE001 - one phase must not veto the rest
+    except Exception as exc:
         logger.exception("housekeeping phase %s failed", name)
         errors.append(f"{name}: {exc}")
         return None
 
 
 async def reconcile_once() -> dict[str, object]:
+    from backfill_github_id import backfill_github_id
     from dashboard_owner_backfill import backfill_experiment_owners
     from oddish.workers.queue.cleanup import cleanup_orphaned_queue_state
     from oddish.workers.queue.concurrency_controller import recompute_advisory_limits
@@ -61,13 +91,27 @@ async def reconcile_once() -> dict[str, object]:
     if owners:
         counts.update({f"owners_{k}": v for k, v in owners.items() if v})
 
-    async def _advisory():
-        async with get_session() as session:
-            return await recompute_advisory_limits(session)
+    # Bounded and wall-clock capped like the Modal phase, so a slow Clerk
+    # cannot push this best-effort backfill toward the sweep's hard ceiling.
+    gid = await _phase(
+        "github_id_backfill",
+        backfill_github_id(max_users=200, time_budget_seconds=60.0),
+        errors,
+    )
+    if gid is not None:
+        counts.update({f"github_id_{k}": int(v) for k, v in gid.as_dict().items() if v})
 
-    advisory = await _phase("advisory_limits", _advisory(), errors)
-    if advisory:
-        counts.update({f"advisory_{k}": v for k, v in advisory.items() if v})
+    # DEPRECATED advisory controller: Modal runs it only for deployments that
+    # opt in via ODDISH_DYNAMIC_MODEL_CONCURRENCY; same gate here.
+    if settings.dynamic_model_concurrency:
+
+        async def _advisory() -> dict[str, int]:
+            async with get_session() as session:
+                return await recompute_advisory_limits(session)
+
+        advisory = await _phase("advisory_limits", _advisory(), errors)
+        if advisory:
+            counts["advisory_limits_updated"] = len(advisory)
 
     payload = {
         "ok": not errors,
@@ -87,36 +131,55 @@ async def reconcile_once() -> dict[str, object]:
 async def refresh_facets_once() -> tuple[int, int] | None:
     from oddish.core.trial_facets import rebuild_trial_facets_core
 
-    errors: list[str] = []
-
-    async def _rebuild():
+    async def _rebuild() -> tuple[int, int]:
         async with get_session() as session:
             return await rebuild_trial_facets_core(session)
 
-    return await _phase("trial_facets", _rebuild(), errors)
+    return await _phase("trial_facets", _rebuild(), [])
+
+
+async def reap_gke_cluster_once() -> str | None:
+    """The hourly idle-cluster reaper (the delete half of zero-touch GKE)."""
+    from worker.gke_cluster_reaper import reap_idle_cluster
+
+    return await _phase("gke_cluster_reaper", reap_idle_cluster(), [])
+
+
+async def _timed(name: str, fn: Callable[[], Awaitable[Any]], timeout: float) -> Any:
+    """Hard wall-clock cap per sweep, mirroring Modal's per-function timeout."""
+    try:
+        return await asyncio.wait_for(fn(), timeout=timeout)
+    except asyncio.TimeoutError:
+        logger.error(
+            "housekeeping sweep %s exceeded %.0fs and was cancelled", name, timeout
+        )
+        return None
 
 
 async def run_forever() -> None:
     configure_observability("oddish-housekeeping")
-    last_facets = 0.0
+    gke_enabled = bool(settings.gke_cluster_name)
+    last_facets = float("-inf")
+    last_reap = float("-inf")
     while True:
-        summary = await reconcile_once()
+        summary = await _timed("reconcile", reconcile_once, RECONCILE_TIMEOUT_SECONDS)
         logger.info("reconcile: %s", summary)
-        if time.monotonic() - last_facets >= FACETS_INTERVAL_SECONDS:
-            result = await refresh_facets_once()
+        now = time.monotonic()
+        if now - last_facets >= FACETS_INTERVAL_SECONDS:
+            result = await _timed(
+                "trial_facets", refresh_facets_once, FACETS_TIMEOUT_SECONDS
+            )
             logger.info("trial facets: %s", result)
-            last_facets = time.monotonic()
+            last_facets = now
+        if gke_enabled and now - last_reap >= GKE_REAPER_INTERVAL_SECONDS:
+            outcome = await _timed(
+                "gke_cluster_reaper", reap_gke_cluster_once, GKE_REAPER_TIMEOUT_SECONDS
+            )
+            logger.info("gke cluster reaper: %s", outcome)
+            last_reap = now
         if os.environ.get("ODDISH_HOUSEKEEPING_ONCE"):
             return
         await asyncio.sleep(RECONCILE_INTERVAL_SECONDS)
-
-
-def main() -> None:
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
-    try:
-        asyncio.run(_main())
-    except KeyboardInterrupt:
-        pass
 
 
 async def _main() -> None:
@@ -124,6 +187,16 @@ async def _main() -> None:
         await run_forever()
     finally:
         await close_pool()
+
+
+def main() -> None:
+    logging.basicConfig(
+        level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s"
+    )
+    try:
+        asyncio.run(_main())
+    except KeyboardInterrupt:
+        pass
 
 
 if __name__ == "__main__":

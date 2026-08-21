@@ -14,6 +14,7 @@ from oddish.workers.queue.queue_manager import (
     run_polling_worker,
 )
 from oddish.workers.queue.shared import console
+from oddish.workers.queue.worker_job_single_job import PostSuccessHooks
 
 # When set, the worker drains exactly this one queue_key and exits -- the
 # one-job-per-container model a Docker/Kubernetes Dispatcher.spawn launches.
@@ -23,8 +24,12 @@ ASSIGNED_HARBOR_VARIANT_ENV = "ODDISH_WORKER_HARBOR_VARIANT_ID"
 ASSIGNED_EXECUTION_LANE_ENV = "ODDISH_WORKER_EXECUTION_LANE"
 
 
-async def run_worker() -> None:
-    """Run the queue worker."""
+async def run_worker(*, post_success_hooks: PostSuccessHooks | None = None) -> None:
+    """Run the queue worker.
+
+    ``post_success_hooks`` are forwarded to the polling pool so a self-hosted
+    worker can install the same post-SUCCESS hooks the Modal worker does.
+    """
     configure_observability("oddish-worker")
     console.print("[green]Starting Oddish queue worker...[/green]")
     log_local_storage_snapshot(settings.harbor_jobs_dir)
@@ -50,7 +55,7 @@ async def run_worker() -> None:
                 execution_lane=os.environ.get(ASSIGNED_EXECUTION_LANE_ENV, "default"),
             )
         else:
-            await run_polling_worker()
+            await run_polling_worker(post_success_hooks=post_success_hooks)
     except asyncio.CancelledError:
         console.print("[yellow]Worker cancelled[/yellow]")
     finally:

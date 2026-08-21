@@ -29,10 +29,12 @@ def _capture_modal_output(
     ``modal-output.log`` copy is skipped."""
     if environment != EnvironmentType.MODAL:
         return contextlib.nullcontext(None)
-    if os.environ.get("MODAL_IS_REMOTE") != "1":
-        return contextlib.nullcontext(None)
     from oddish.runtime.backends.modal import ModalBackend
 
+    if os.environ.get("MODAL_IS_REMOTE") != "1":
+        # Off Modal: still surface SDK output on the worker's stdout, just
+        # without the process-global redirect into a per-trial file.
+        return ModalBackend().enable_sdk_output()
     return ModalBackend().capture_diagnostics(job_dir)
 
 

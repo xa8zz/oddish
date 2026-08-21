@@ -42,8 +42,10 @@ COPY backend/ .
 ENV PYTHONPATH=/app
 ENV UV_LINK_MODE=copy
 
-# Materialise the SA JSON for ADC, prove the GKE client stack is importable
-# (fail fast at boot, not on the first trial), then long-poll the worker_jobs
-# queue. Launch with the venv's python directly: ``uv run`` would re-sync the
-# venv from the lockfile at start and strip the harbor[gke] install above.
-CMD ["sh", "-c", "if [ -n \"$GOOGLE_APPLICATION_CREDENTIALS_JSON\" ]; then umask 077; printf '%s' \"$GOOGLE_APPLICATION_CREDENTIALS_JSON\" > /app/gcp-sa.json; export GOOGLE_APPLICATION_CREDENTIALS=/app/gcp-sa.json; fi; /app/.venv/bin/python -c 'import kubernetes, google.cloud.container, google.cloud.devtools.cloudbuild; print(\"[gke-worker] GKE client stack OK\")' && exec /app/.venv/bin/python -m oddish.workers.queue.worker"]
+# Prove the GKE client stack is importable (fail fast at boot, not on the
+# first trial), then start the standalone worker entrypoint, which performs
+# the same one-time initialisation as the hosted Modal worker (ADC creds,
+# job handlers, BYOK resolver, GitHub hooks) before long-polling the queue.
+# Launch with the venv's python directly: ``uv run`` would re-sync the venv
+# from the lockfile at start and strip the harbor[gke] install above.
+CMD ["sh", "-c", "/app/.venv/bin/python -c 'import kubernetes, google.cloud.container, google.cloud.devtools.cloudbuild, harbor.environments.gke_auth; print(\"[gke-worker] GKE client stack OK\")' && exec /app/.venv/bin/python -m worker_main"]
