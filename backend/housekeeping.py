@@ -30,7 +30,7 @@ import asyncio
 import logging
 import os
 import time
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable
 from typing import Any
 
 from oddish.config import settings
@@ -55,20 +55,6 @@ FACETS_TIMEOUT_SECONDS = _env_float("ODDISH_FACETS_TIMEOUT_SECONDS", 300)
 GKE_REAPER_INTERVAL_SECONDS = _env_float("ODDISH_GKE_REAPER_INTERVAL_SECONDS", 3600)
 GKE_REAPER_TIMEOUT_SECONDS = _env_float("ODDISH_GKE_REAPER_TIMEOUT_SECONDS", 600)
 RECONCILER_COMPONENT = "reconciler"
-
-
-def daytona_credentials_present(environ: Mapping[str, str] | None = None) -> bool:
-    """Whether the Daytona SDK could authenticate (the same env the SDK reads).
-
-    Modal always carries the key, so its reconciler runs the sandbox reaper
-    unconditionally; a self-host that never provisions Daytona has nothing to
-    reap, and running the phase anyway only flips the reconciler heartbeat to
-    ``ok: False`` every sweep with an authentication error.
-    """
-    env = os.environ if environ is None else environ
-    if env.get("DAYTONA_API_KEY"):
-        return True
-    return bool(env.get("DAYTONA_JWT_TOKEN") and env.get("DAYTONA_ORGANIZATION_ID"))
 
 
 async def _phase(name: str, coro: Awaitable[Any], errors: list[str]) -> Any:
@@ -103,21 +89,25 @@ async def reconcile_once() -> dict[str, object]:
 
     # Managed Daytona sandboxes left by terminal or stale runs; same bounded,
     # best-effort phase as the Modal reconciler (450s inside the 600s sweep).
-    # Skipped when the SDK has no credentials: nothing was ever provisioned,
-    # and the phase would otherwise fail every sweep (see
-    # daytona_credentials_present).
-    if daytona_credentials_present():
+    # A self-host that never configured Daytona has nothing to reap: the SDK's
+    # own missing-credentials error is a skip, not a sweep failure (it would
+    # otherwise flip the reconciler heartbeat to ok=False every sweep). The
+    # SDK decides what counts as configured (process env and its dotenv
+    # files), so no separate credential check is duplicated here.
+    async def _daytona() -> int | None:
+        from daytona.common.errors import DaytonaAuthenticationError
+        from oddish.runtime.backends.daytona import reap_stale_daytona_sandboxes
 
-        async def _daytona() -> int:
-            from oddish.runtime.backends.daytona import reap_stale_daytona_sandboxes
-
+        try:
             return await asyncio.wait_for(reap_stale_daytona_sandboxes(), 450)
+        except DaytonaAuthenticationError:
+            logger.debug("daytona_terminal_cleanup skipped: Daytona not configured")
+            counts["daytona_terminal_skipped"] = "unconfigured"
+            return None
 
-        deleted = await _phase("daytona_terminal_cleanup", _daytona(), errors)
-        if deleted:
-            counts["daytona_terminal_deleted"] = deleted
-    else:
-        logger.debug("daytona_terminal_cleanup skipped: no Daytona credentials")
+    deleted = await _phase("daytona_terminal_cleanup", _daytona(), errors)
+    if deleted:
+        counts["daytona_terminal_deleted"] = deleted
 
     owners = await _phase("experiment_owners", backfill_experiment_owners(), errors)
     if owners:
