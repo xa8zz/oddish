@@ -1,6 +1,13 @@
 import { clerkMiddleware, createRouteMatcher } from "@clerk/nextjs/server";
 import { trace } from "@opentelemetry/api";
 import { NextResponse } from "next/server";
+import type { NextFetchEvent, NextRequest } from "next/server";
+
+import {
+  PROXY_SECRET_HEADER,
+  proxyGateConfigFromEnv,
+  proxyGateRedirect,
+} from "@/lib/proxyGate";
 
 const isPublicRoute = createRouteMatcher([
   "/",
@@ -29,12 +36,12 @@ function attachTraceparent(response: NextResponse): NextResponse {
   const existing = response.headers.get("Server-Timing");
   response.headers.set(
     "Server-Timing",
-    existing ? `${existing}, ${entry}` : entry,
+    existing ? `${existing}, ${entry}` : entry
   );
   return response;
 }
 
-export default clerkMiddleware(async (auth, request) => {
+const withClerk = clerkMiddleware(async (auth, request) => {
   if (!isPublicRoute(request)) {
     await auth.protect();
   }
@@ -43,6 +50,25 @@ export default clerkMiddleware(async (auth, request) => {
   }
   return attachTraceparent(NextResponse.next());
 });
+
+// Self-host origin gate (see lib/proxyGate): when ODDISH_PROXY_SECRET and
+// NEXT_PUBLIC_APP_URL are set, only requests carrying the proxy's secret
+// header are served; everything else is sent to the public origin. Runs
+// before Clerk so a direct hit on the origin host never starts a session.
+const proxyGate = proxyGateConfigFromEnv();
+
+export default function middleware(
+  request: NextRequest,
+  event: NextFetchEvent
+) {
+  const target = proxyGateRedirect(
+    proxyGate,
+    request.headers.get(PROXY_SECRET_HEADER),
+    request.nextUrl.pathname + request.nextUrl.search
+  );
+  if (target) return NextResponse.redirect(target, 308);
+  return withClerk(request, event);
+}
 
 export const config = {
   matcher: [
