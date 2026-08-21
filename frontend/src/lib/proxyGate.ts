@@ -36,3 +36,16 @@ export function proxyGateRedirect(
   if (headerValue === config.secret) return null;
   return new URL(pathAndQuery, config.publicOrigin).toString();
 }
+
+/**
+ * Absolute URL for an app-issued redirect. Behind the proxy `request.url`
+ * names the origin host (Next does not rewrite it from X-Forwarded-Host), so
+ * when a public origin is configured every redirect is built from it.
+ */
+export function publicUrlFor(
+  config: ProxyGateConfig,
+  pathAndQuery: string,
+  fallbackBase: string
+): string {
+  return new URL(pathAndQuery, config.publicOrigin || fallbackBase).toString();
+}

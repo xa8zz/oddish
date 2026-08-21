@@ -7,6 +7,7 @@ import {
   PROXY_SECRET_HEADER,
   proxyGateConfigFromEnv,
   proxyGateRedirect,
+  publicUrlFor,
 } from "@/lib/proxyGate";
 
 const isPublicRoute = createRouteMatcher([
@@ -41,21 +42,25 @@ function attachTraceparent(response: NextResponse): NextResponse {
   return response;
 }
 
+// Self-host origin gate (see lib/proxyGate): when ODDISH_PROXY_SECRET and
+// NEXT_PUBLIC_APP_URL are set, only requests carrying the proxy's secret
+// header are served; everything else is sent to the public origin. Runs
+// before Clerk so a direct hit on the origin host never starts a session.
+// App-issued redirects are built from the public origin too: behind the
+// proxy `request.url` still names the origin host.
+const proxyGate = proxyGateConfigFromEnv();
+
 const withClerk = clerkMiddleware(async (auth, request) => {
   if (!isPublicRoute(request)) {
     await auth.protect();
   }
   if (request.nextUrl.pathname === "/" && (await auth()).userId) {
-    return NextResponse.redirect(new URL("/dashboard", request.url));
+    return NextResponse.redirect(
+      publicUrlFor(proxyGate, "/dashboard", request.url)
+    );
   }
   return attachTraceparent(NextResponse.next());
 });
-
-// Self-host origin gate (see lib/proxyGate): when ODDISH_PROXY_SECRET and
-// NEXT_PUBLIC_APP_URL are set, only requests carrying the proxy's secret
-// header are served; everything else is sent to the public origin. Runs
-// before Clerk so a direct hit on the origin host never starts a session.
-const proxyGate = proxyGateConfigFromEnv();
 
 export default function middleware(
   request: NextRequest,

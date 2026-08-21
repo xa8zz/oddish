@@ -4,6 +4,7 @@ import { test } from "node:test";
 import {
   proxyGateConfigFromEnv,
   proxyGateRedirect,
+  publicUrlFor,
 } from "../src/lib/proxyGate.ts";
 
 const enabled = { secret: "s3cret", publicOrigin: "https://oddish.example" };
@@ -49,5 +50,20 @@ test("config reads the two env vars and treats empty as unset", () => {
       NEXT_PUBLIC_APP_URL: "https://p",
     }),
     { secret: undefined, publicOrigin: "https://p" }
+  );
+});
+
+test("app redirects use the public origin behind the proxy, request url otherwise", () => {
+  assert.equal(
+    publicUrlFor(enabled, "/dashboard", "https://0.0.0.0:3000/"),
+    "https://oddish.example/dashboard"
+  );
+  assert.equal(
+    publicUrlFor(
+      { secret: undefined, publicOrigin: undefined },
+      "/dashboard",
+      "http://localhost:3000/?x=1"
+    ),
+    "http://localhost:3000/dashboard"
   );
 });
