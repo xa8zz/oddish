@@ -13,7 +13,7 @@ console = Console()
 _GCP_ADC_CREDENTIALS_PATH = "/root/gcp-sa.json"
 
 
-def _materialize_gcp_adc_credentials() -> None:
+def materialize_gcp_adc_credentials() -> None:
     """Write the GKE service-account JSON to a file so ADC can find it.
 
     Google client libraries discover credentials only via a file path
@@ -43,8 +43,12 @@ async def configure_storage_paths() -> None:
     await reconfigure_database_connections()
 
     os.makedirs(settings.harbor_jobs_dir, exist_ok=True)
-    _materialize_gcp_adc_credentials()
+    materialize_gcp_adc_credentials()
 
     console.print(f"[dim]Harbor jobs: {settings.harbor_jobs_dir}[/dim]")
     console.print(f"[dim]Default environment: {settings.harbor_environment}[/dim]")
     log_local_storage_snapshot(settings.harbor_jobs_dir)
+
+
+# Backward-compatible alias for callers that used the private name.
+_materialize_gcp_adc_credentials = materialize_gcp_adc_credentials

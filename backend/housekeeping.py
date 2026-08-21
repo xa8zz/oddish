@@ -170,6 +170,12 @@ async def _timed(name: str, fn: Callable[[], Awaitable[Any]], timeout: float) ->
 
 async def run_forever() -> None:
     configure_observability("oddish-housekeeping")
+    # The GKE reaper authenticates via ADC; materialise the service-account
+    # JSON exactly like the worker does (GOOGLE_APPLICATION_CREDENTIALS_JSON
+    # -> file + GOOGLE_APPLICATION_CREDENTIALS). A no-op without the secret.
+    from worker.runtime import materialize_gcp_adc_credentials
+
+    materialize_gcp_adc_credentials()
     gke_enabled = bool(settings.gke_cluster_name)
     last_facets = float("-inf")
     last_reap = float("-inf")
