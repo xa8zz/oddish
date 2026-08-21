@@ -26,7 +26,7 @@ RUN uv sync --frozen --no-dev
 
 # Pin must match HARBOR_VARIANTS["gke"] in oddish/core/harbor_source.py
 # (temporary fork pin; see the note there).
-ARG HARBOR_GKE_SHA=7a2c0cc3bd9f09b14e02aa2496970642aadbebd9
+ARG HARBOR_GKE_SHA=18ff37e2893cb2976b9efb50077f1e7fe4fa109c
 # ``--no-config`` is load-bearing: backend/pyproject.toml carries
 # ``[tool.uv] override-dependencies = ["harbor==0.16.1"]`` (the lean default
 # Harbor pin), and ``uv pip`` applies it from the cwd -- which silently pins

@@ -63,7 +63,7 @@ HARBOR_VARIANTS: dict[str, HarborVariant] = {
         # corrupted the shared client's request method). Return to
         # abundant-ai/harbor-gke once the fix lands upstream.
         source="https://github.com/xa8zz/harbor-gke",
-        sha="7a2c0cc3bd9f09b14e02aa2496970642aadbebd9",
+        sha="18ff37e2893cb2976b9efb50077f1e7fe4fa109c",
         extras=("gke",),
     ),
 }
