@@ -26,13 +26,24 @@ RUN uv sync --frozen --no-dev
 
 # Pin must match HARBOR_VARIANTS["gke"] in oddish/core/harbor_source.py.
 ARG HARBOR_GKE_SHA=196c2e47157738e9f4390dda90fe76b6247b2ff2
-RUN uv pip install --python /app/.venv/bin/python \
-    "harbor[gke] @ git+https://github.com/abundant-ai/harbor-gke@${HARBOR_GKE_SHA}"
+# ``--no-config`` is load-bearing: backend/pyproject.toml carries
+# ``[tool.uv] override-dependencies = ["harbor==0.16.1"]`` (the lean default
+# Harbor pin), and ``uv pip`` applies it from the cwd -- which silently pins
+# Harbor back to the lean release and drops the [gke] extras.
+# ``--reinstall-package harbor`` replaces the synced lean Harbor with the
+# harbor-gke fork. The import check names ``gke_auth``, which only exists in
+# the fork, so a silent miss fails the build rather than the first trial.
+RUN uv pip install --no-config --python /app/.venv/bin/python --reinstall-package harbor \
+    "harbor[gke] @ git+https://github.com/abundant-ai/harbor-gke@${HARBOR_GKE_SHA}" \
+    && /app/.venv/bin/python -c "import kubernetes, google.cloud.container, google.cloud.devtools.cloudbuild, harbor.environments.gke_auth"
 
 COPY backend/ .
 
 ENV PYTHONPATH=/app
 ENV UV_LINK_MODE=copy
 
-# Materialise the SA JSON for ADC, then long-poll the worker_jobs queue.
-CMD ["sh", "-c", "if [ -n \"$GOOGLE_APPLICATION_CREDENTIALS_JSON\" ]; then umask 077; printf '%s' \"$GOOGLE_APPLICATION_CREDENTIALS_JSON\" > /app/gcp-sa.json; export GOOGLE_APPLICATION_CREDENTIALS=/app/gcp-sa.json; fi; exec uv run python -m oddish.workers.queue.worker"]
+# Materialise the SA JSON for ADC, prove the GKE client stack is importable
+# (fail fast at boot, not on the first trial), then long-poll the worker_jobs
+# queue. Launch with the venv's python directly: ``uv run`` would re-sync the
+# venv from the lockfile at start and strip the harbor[gke] install above.
+CMD ["sh", "-c", "if [ -n \"$GOOGLE_APPLICATION_CREDENTIALS_JSON\" ]; then umask 077; printf '%s' \"$GOOGLE_APPLICATION_CREDENTIALS_JSON\" > /app/gcp-sa.json; export GOOGLE_APPLICATION_CREDENTIALS=/app/gcp-sa.json; fi; /app/.venv/bin/python -c 'import kubernetes, google.cloud.container, google.cloud.devtools.cloudbuild; print(\"[gke-worker] GKE client stack OK\")' && exec /app/.venv/bin/python -m oddish.workers.queue.worker"]
