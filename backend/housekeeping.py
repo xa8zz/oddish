@@ -30,7 +30,7 @@ import asyncio
 import logging
 import os
 import time
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 from typing import Any
 
 from oddish.config import settings
@@ -55,6 +55,20 @@ FACETS_TIMEOUT_SECONDS = _env_float("ODDISH_FACETS_TIMEOUT_SECONDS", 300)
 GKE_REAPER_INTERVAL_SECONDS = _env_float("ODDISH_GKE_REAPER_INTERVAL_SECONDS", 3600)
 GKE_REAPER_TIMEOUT_SECONDS = _env_float("ODDISH_GKE_REAPER_TIMEOUT_SECONDS", 600)
 RECONCILER_COMPONENT = "reconciler"
+
+
+def daytona_credentials_present(environ: Mapping[str, str] | None = None) -> bool:
+    """Whether the Daytona SDK could authenticate (the same env the SDK reads).
+
+    Modal always carries the key, so its reconciler runs the sandbox reaper
+    unconditionally; a self-host that never provisions Daytona has nothing to
+    reap, and running the phase anyway only flips the reconciler heartbeat to
+    ``ok: False`` every sweep with an authentication error.
+    """
+    env = os.environ if environ is None else environ
+    if env.get("DAYTONA_API_KEY"):
+        return True
+    return bool(env.get("DAYTONA_JWT_TOKEN") and env.get("DAYTONA_ORGANIZATION_ID"))
 
 
 async def _phase(name: str, coro: Awaitable[Any], errors: list[str]) -> Any:
@@ -89,15 +103,21 @@ async def reconcile_once() -> dict[str, object]:
 
     # Managed Daytona sandboxes left by terminal or stale runs; same bounded,
     # best-effort phase as the Modal reconciler (450s inside the 600s sweep).
-    # A deployment without Daytona credentials fails the phase harmlessly.
-    async def _daytona() -> int:
-        from oddish.runtime.backends.daytona import reap_stale_daytona_sandboxes
+    # Skipped when the SDK has no credentials: nothing was ever provisioned,
+    # and the phase would otherwise fail every sweep (see
+    # daytona_credentials_present).
+    if daytona_credentials_present():
 
-        return await asyncio.wait_for(reap_stale_daytona_sandboxes(), 450)
+        async def _daytona() -> int:
+            from oddish.runtime.backends.daytona import reap_stale_daytona_sandboxes
 
-    deleted = await _phase("daytona_terminal_cleanup", _daytona(), errors)
-    if deleted:
-        counts["daytona_terminal_deleted"] = deleted
+            return await asyncio.wait_for(reap_stale_daytona_sandboxes(), 450)
+
+        deleted = await _phase("daytona_terminal_cleanup", _daytona(), errors)
+        if deleted:
+            counts["daytona_terminal_deleted"] = deleted
+    else:
+        logger.debug("daytona_terminal_cleanup skipped: no Daytona credentials")
 
     owners = await _phase("experiment_owners", backfill_experiment_owners(), errors)
     if owners:

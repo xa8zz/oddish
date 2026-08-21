@@ -88,13 +88,36 @@ async def test_reconcile_gates_advisory_controller_like_modal(monkeypatch):
     monkeypatch.setattr(daytona_mod, "reap_stale_daytona_sandboxes", daytona)
 
     monkeypatch.setattr(housekeeping.settings, "dynamic_model_concurrency", False)
+    monkeypatch.setenv("DAYTONA_API_KEY", "test-key")
     payload = await housekeeping.reconcile_once()
     assert payload["ok"] is True
     assert "daytona" in ran
     assert "advisory" not in ran
     assert ran[-1] == "status:reconciler:True"
 
+    # Without Daytona credentials the reaper is skipped, not failed: the
+    # heartbeat must stay ok for a self-host that never provisions Daytona.
+    ran.clear()
+    monkeypatch.delenv("DAYTONA_API_KEY")
+    monkeypatch.delenv("DAYTONA_JWT_TOKEN", raising=False)
+    monkeypatch.delenv("DAYTONA_ORGANIZATION_ID", raising=False)
+    payload = await housekeeping.reconcile_once()
+    assert payload["ok"] is True
+    assert "daytona" not in ran
+
     ran.clear()
     monkeypatch.setattr(housekeeping.settings, "dynamic_model_concurrency", True)
     await housekeeping.reconcile_once()
     assert "advisory" in ran
+
+
+def test_daytona_credentials_present_matches_the_sdk_env_contract():
+    assert housekeeping.daytona_credentials_present({}) is False
+    assert housekeeping.daytona_credentials_present({"DAYTONA_API_KEY": "k"}) is True
+    assert housekeeping.daytona_credentials_present({"DAYTONA_JWT_TOKEN": "j"}) is False
+    assert (
+        housekeeping.daytona_credentials_present(
+            {"DAYTONA_JWT_TOKEN": "j", "DAYTONA_ORGANIZATION_ID": "o"}
+        )
+        is True
+    )
